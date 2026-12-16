@@ -84,10 +84,14 @@ services:
 	}
 	running := func() string { return printenv("LIGHTHOUSE_VERSION") }
 	helperExists := func() bool { return exec.Command("docker", "inspect", HelperName).Run() == nil }
-	finish := func(sha string, version string, healthy bool, key string) HandOff {
+	containerID := func() string {
+		out, _ := exec.Command("docker", "inspect", "-f", "{{.Id}}", project+"-app-1").Output()
+		return strings.TrimSpace(string(out))
+	}
+	finish := func(sha string, version string, healthy bool, key string, trigger string) HandOff {
 		t.Helper()
 		source.archive = tarball(t, files(healthy, key))
-		res := dep.Deploy(ctx, Request{Project: p, SHA: sha, Version: version, Trigger: projects.TriggerCheck})
+		res := dep.Deploy(ctx, Request{Project: p, SHA: sha, Version: version, Trigger: trigger})
 		if !res.HandedOff {
 			t.Fatalf("Deploy %s = %+v\n%s", version, res, log.String())
 		}
@@ -118,7 +122,7 @@ services:
 		dep.Forget(ready[0])
 		return ready[0]
 	}
-	h := finish(sha1, "v1.0.0", true, "LHSELFTEST_TOKEN")
+	h := finish(sha1, "v1.0.0", true, "LHSELFTEST_TOKEN", projects.TriggerCheck)
 	if h.Status != projects.StatusSucceeded || running() != "v1.0.0" || printenv("E2E_TOKEN") != "e2e-secret-one" {
 		logs, _ := exec.Command("docker", "logs", HelperName).CombinedOutput()
 		t.Fatalf("v1: %s (%s), running %q\nhelper:\n%s", h.Status, h.Error, running(), logs)
@@ -128,7 +132,7 @@ services:
 	}
 	p.DeployedSHA, p.DeployedVersion = sha1, "v1.0.0"
 
-	h = finish(sha2, "v2.0.0", false, "LHSELFTEST_TOKEN_TWO")
+	h = finish(sha2, "v2.0.0", false, "LHSELFTEST_TOKEN_TWO", projects.TriggerCheck)
 	if h.Status != projects.StatusRolledBack || h.FailedStep != StepVerify {
 		logs, _ := exec.Command("docker", "logs", HelperName).CombinedOutput()
 		t.Fatalf("v2: %s at %s (%s)\nhelper:\n%s", h.Status, h.FailedStep, h.Error, logs)
@@ -138,5 +142,16 @@ services:
 	}
 	if !helperExists() {
 		t.Error("the helper of a failed update is gone, and its logs with it")
+	}
+
+	// Deploying the running version again by hand replaces its container.
+	before := containerID()
+	h = finish(sha1, "v1.0.0", true, "LHSELFTEST_TOKEN", projects.TriggerManual)
+	if h.Status != projects.StatusSucceeded || running() != "v1.0.0" {
+		logs, _ := exec.Command("docker", "logs", HelperName).CombinedOutput()
+		t.Fatalf("v1 again: %s (%s), running %q\nhelper:\n%s", h.Status, h.Error, running(), logs)
+	}
+	if after := containerID(); after == "" || after == before {
+		t.Errorf("a deploy by hand of the running version kept its container %s", before)
 	}
 }
