@@ -153,7 +153,7 @@ services:
 	if err := r.Build(ctx, dir, project, env, &out); err != nil {
 		t.Fatalf("Build: %v\n%s", err, out.String())
 	}
-	if err := r.Up(ctx, dir, project, env, &out); err != nil {
+	if err := r.Up(ctx, dir, project, env, false, &out); err != nil {
 		t.Fatalf("Up: %v\n%s", err, out.String())
 	}
 	got, err := exec.Command("docker", "exec", project+"-app-1", "printenv", "SECRET").Output()
@@ -173,7 +173,7 @@ services:
 
 	// With the deploy's version, every service carries it, its own override file included.
 	os.WriteFile(filepath.Join(dir, "compose.override.yaml"), []byte("services:\n  extra:\n    image: alpine:3.24\n    command: [\"sleep\", \"300\"]\n"), 0o644)
-	if err := r.Up(ctx, dir, project, append(env, VersionVar+"=v1.2.3"), &out); err != nil {
+	if err := r.Up(ctx, dir, project, append(env, VersionVar+"=v1.2.3"), false, &out); err != nil {
 		t.Fatalf("Up with a version: %v\n%s", err, out.String())
 	}
 	for _, container := range []string{project + "-app-1", project + "-extra-1"} {
@@ -186,12 +186,35 @@ services:
 		t.Errorf("the secret after the labelled up: %q, %v", got, err)
 	}
 
+	// Nothing changed: a plain up keeps the container, a recreating up replaces it.
+	labelled := append(env, VersionVar+"=v1.2.3")
+	before := containerID(t, project+"-app-1")
+	if err := r.Up(ctx, dir, project, labelled, false, &out); err != nil {
+		t.Fatalf("Up unchanged: %v\n%s", err, out.String())
+	}
+	if after := containerID(t, project+"-app-1"); after != before {
+		t.Errorf("an unchanged up replaced the container: %s → %s", before, after)
+	}
+	if err := r.Up(ctx, dir, project, labelled, true, &out); err != nil {
+		t.Fatalf("Up recreating: %v\n%s", err, out.String())
+	}
+	if after := containerID(t, project+"-app-1"); after == before || after == "" {
+		t.Errorf("a recreating up kept the container %s", before)
+	}
+
 	if err := r.Down(ctx, t.TempDir(), project, &out); err != nil {
 		t.Fatalf("Down: %v\n%s", err, out.String())
 	}
 	if ids, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+project).Output(); len(strings.TrimSpace(string(ids))) > 0 {
 		t.Error("Down left containers behind")
 	}
+}
+
+// containerID is a container's full ID, or "" if there's none.
+func containerID(t *testing.T, name string) string {
+	t.Helper()
+	id, _ := exec.Command("docker", "inspect", "--format", "{{.Id}}", name).Output()
+	return strings.TrimSpace(string(id))
 }
 
 func TestLookup(t *testing.T) {

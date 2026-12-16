@@ -255,8 +255,8 @@ func (r Runner) docker(ctx context.Context, env []string, args ...string) error 
 	return nil
 }
 
-// Up starts the project from built images, removing services it no longer has; VersionVar in env labels them.
-func (r Runner) Up(ctx context.Context, dir string, project string, env []string, out io.Writer) error {
+// Up starts the project from built images, removing services it no longer has; recreate replaces unchanged containers too; VersionVar in env labels them.
+func (r Runner) Up(ctx context.Context, dir string, project string, env []string, recreate bool, out io.Writer) error {
 	args := []string{"-p", project}
 	if version := lookup(env, VersionVar); version != "" {
 		files, err := r.versionLabel(ctx, dir, version)
@@ -265,7 +265,11 @@ func (r Runner) Up(ctx context.Context, dir string, project string, env []string
 		}
 		args = append(args, files...)
 	}
-	return r.run(ctx, dir, env, out, append(args, "up", "-d", "--no-build", "--remove-orphans")...)
+	args = append(args, "up", "-d", "--no-build", "--remove-orphans")
+	if recreate {
+		args = append(args, "--force-recreate")
+	}
+	return r.run(ctx, dir, env, out, args...)
 }
 
 // VersionVar carries the deploy's version; VersionLabel puts it on every container, for Sonar.

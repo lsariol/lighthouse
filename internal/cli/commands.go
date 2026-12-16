@@ -164,7 +164,7 @@ func commandTable(embedded bool) []command {
 			synopsis: "<name|all> [tag|commit]",
 			summary:  "Deploy the latest commit or release now",
 			usages: []usage{
-				{"deploy <name>", "Build and start a project's latest commit (or, for a project that deploys releases, its newest release) now, even if it's already deployed or broken. The running version keeps serving until the new one is built; if the new one doesn't come up, the old one is put back. Waits until it's done. A stopped project is started again."},
+				{"deploy <name>", "Build and start a project's latest commit (or, for a project that deploys releases, its newest release) now, even if it's already deployed or broken. Every container is replaced with a new one, even if nothing changed. The running version keeps serving until the new one is built; if the new one doesn't come up, the old one is put back. Waits until it's done. A stopped project is started again."},
 				{"deploy <name> <tag|commit>", "Deploy a tag or a commit (its full or short SHA), such as an older one to go back to. Checks won't redeploy what you went back from; a newer commit or release, or \"deploy <name>\", will."},
 				{"deploy all", "Deploy every project, one after another. Asks first."},
 			},

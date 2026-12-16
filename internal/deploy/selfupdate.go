@@ -219,10 +219,7 @@ func (d *Deployer) FinishHandOff(ctx context.Context, path string) error {
 	if err != nil {
 		res = fail(StepHandOff, transient(err))
 	} else if f := r.step(ctx, StepSwap, func(ctx context.Context, out io.Writer) *failure {
-		if err := d.compose.Up(ctx, h.Dir, project.Name, env, out); err != nil {
-			return permanent(err)
-		}
-		return nil
+		return r.swap(ctx, h.Dir, project.Name, env, out)
 	}); f != nil {
 		res = r.rollBack(ctx, fail(StepSwap, f), project, h.Dir)
 	} else if f := r.step(ctx, StepVerify, func(ctx context.Context, out io.Writer) *failure {

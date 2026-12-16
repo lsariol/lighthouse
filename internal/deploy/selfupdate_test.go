@@ -155,8 +155,8 @@ func TestHelperSwapsAndVerifies(t *testing.T) {
 	if err := e.d.FinishHandOff(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.compose.ups) != 1 || filepath.Base(e.compose.ups[0]) != sha2[:12] {
-		t.Errorf("ups %v", e.compose.ups)
+	if len(e.compose.ups) != 1 || filepath.Base(e.compose.ups[0]) != sha2[:12] || !e.compose.recreates[0] {
+		t.Errorf("ups %v, recreate %v (a deploy by hand recreates)", e.compose.ups, e.compose.recreates)
 	}
 	if !slices.Contains(e.compose.upEnv[0], DeployCommitVar+"="+sha2) {
 		t.Errorf("swap environment %v", e.compose.upEnv[0])

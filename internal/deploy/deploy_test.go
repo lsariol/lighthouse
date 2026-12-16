@@ -106,11 +106,12 @@ type fakeCompose struct {
 	dump      string
 	execErr   error
 
-	mu     sync.Mutex
-	builds []string
-	ups    []string
-	upEnv  [][]string
-	up     func(dir string)
+	mu        sync.Mutex
+	builds    []string
+	ups       []string
+	upEnv     [][]string
+	recreates []bool
+	up        func(dir string)
 }
 
 func (f *fakeCompose) Inspect(ctx context.Context, dir string) (compose.Project, error) {
@@ -176,10 +177,11 @@ func (f *fakeCompose) Build(ctx context.Context, dir string, project string, env
 	return f.buildErr
 }
 
-func (f *fakeCompose) Up(ctx context.Context, dir string, project string, env []string, out io.Writer) error {
+func (f *fakeCompose) Up(ctx context.Context, dir string, project string, env []string, recreate bool, out io.Writer) error {
 	f.mu.Lock()
 	f.ups = append(f.ups, dir)
 	f.upEnv = append(f.upEnv, env)
+	f.recreates = append(f.recreates, recreate)
 	f.mu.Unlock()
 	if f.upErr != nil {
 		return f.upErr
@@ -368,6 +370,52 @@ func TestFirstDeploy(t *testing.T) {
 	}
 	if e.docker.pruned != 1 {
 		t.Error("unused images weren't pruned")
+	}
+}
+
+// A deploy by hand replaces every container, even of the version already running; a check's doesn't.
+func TestManualDeployRecreates(t *testing.T) {
+	e := newEnv(t)
+	if res := e.deploy(t, landing, sha1); res.Status != projects.StatusSucceeded {
+		t.Fatalf("check deploy = %+v", res)
+	}
+	p := landing
+	p.DeployedSHA = sha1
+	res := e.d.Deploy(context.Background(), Request{Project: p, SHA: sha1, Token: "t", Trigger: projects.TriggerManual})
+	if res.Status != projects.StatusSucceeded {
+		t.Fatalf("manual deploy = %+v", res)
+	}
+	if !slices.Equal(e.compose.recreates, []bool{false, true}) {
+		t.Errorf("recreate per up = %v, want [false true]", e.compose.recreates)
+	}
+	var swap projects.Step
+	for _, s := range res.Steps {
+		if s.Name == StepSwap {
+			swap = s
+		}
+	}
+	if !strings.Contains(swap.Log, "every container is replaced") {
+		t.Errorf("swap log: %q", swap.Log)
+	}
+}
+
+// The rollback after a failed deploy by hand doesn't force anything.
+func TestManualDeployRollbackDoesNotRecreate(t *testing.T) {
+	e := newEnv(t)
+	p := deployed(t, e)
+	e.compose.up = func(dir string) {
+		if filepath.Base(dir) == sha2[:12] {
+			e.docker.set("website", "web", "web-new", "img-new", docker.Detail{State: "running", Health: "unhealthy", RestartPolicy: "unless-stopped"})
+		} else {
+			e.docker.set("website", "web", "web-old", "img-"+sha1[:12], healthy)
+		}
+	}
+	res := e.d.Deploy(context.Background(), Request{Project: p, SHA: sha2, Token: "t", Trigger: projects.TriggerManual})
+	if res.Status != projects.StatusRolledBack {
+		t.Fatalf("Deploy = %+v", res)
+	}
+	if !slices.Equal(e.compose.recreates, []bool{false, true, false}) {
+		t.Errorf("recreate per up = %v, want [false true false]", e.compose.recreates)
 	}
 }
 
