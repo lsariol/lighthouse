@@ -2,6 +2,14 @@
 
 All notable changes to Lighthouse. Versions follow [semantic versioning](https://semver.org).
 
+## v1.6.2 (2026-12-16)
+
+### Fixed
+- **A deploy by hand always starts new containers:** `deploy <name>`, `deploy <name> <tag|commit>`, `deploy all` and `rollback` replace every container of the project, even when the version, image and settings are the ones already running. A deploy of the running version used to succeed without changing anything: Compose left the containers as they were, so the swap step said `Running` and they kept their old start time. The swap step now says the containers are replaced. Deploys started by a check or `retry`, and the rollback after a failed deploy, replace only what changed, as before.
+
+### Changed
+- **Go 1.27.5:** picks up the standard library's security fixes.
+
 ## v1.6.1 (2026-11-19)
 
 ### Changed
