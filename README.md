@@ -42,7 +42,7 @@ Lighthouse, Cove and the apps all run as Docker containers on the same server, o
 - A running [Cove](https://github.com/LSariol/Cove) on the `spark` network, at `http://cove:2100`.
 - A fine-grained GitHub token that can read your repositories (contents and metadata, read-only).
 - Optionally, a GitHub App that can write repository contents, if Lighthouse should publish GitHub Releases.
-- Go 1.27.4, only to build or work on Lighthouse itself.
+- Go 1.27.5, only to build or work on Lighthouse itself.
 
 ## Getting started
 
