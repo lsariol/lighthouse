@@ -42,7 +42,7 @@ services:
 	r := compose.Runner{}
 	var out bytes.Buffer
 	t.Cleanup(func() { r.Down(context.Background(), t.TempDir(), project, &out) })
-	if err := r.Up(ctx, dir, project, nil, &out); err != nil {
+	if err := r.Up(ctx, dir, project, nil, false, &out); err != nil {
 		t.Fatalf("Up: %v\n%s", err, out.String())
 	}
 
@@ -169,7 +169,7 @@ networks:
 		r.Down(context.Background(), t.TempDir(), project, &out)
 		exec.Command("docker", "network", "rm", network).Run()
 	})
-	if err := r.Up(ctx, dir, project, nil, &out); err != nil {
+	if err := r.Up(ctx, dir, project, nil, false, &out); err != nil {
 		t.Fatalf("Up: %v\n%s", err, out.String())
 	}
 

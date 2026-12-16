@@ -34,7 +34,7 @@ type Compose interface {
 	Exec(ctx context.Context, container string, command []string, stdout io.Writer) error
 	RunDetached(ctx context.Context, name string, image string, volumes []string, env []string, command []string) error
 	RemoveContainer(ctx context.Context, name string) error
-	Up(ctx context.Context, dir string, project string, env []string, out io.Writer) error
+	Up(ctx context.Context, dir string, project string, env []string, recreate bool, out io.Writer) error
 }
 
 // Docker reads containers and manages images. *docker.Client implements it.
@@ -349,10 +349,7 @@ func (r *run) deploy(ctx context.Context) Result {
 	ctx = context.WithoutCancel(ctx)
 
 	if f := r.step(ctx, StepSwap, func(ctx context.Context, out io.Writer) *failure {
-		if err := r.d.compose.Up(ctx, dir, project.Name, env, out); err != nil {
-			return permanent(err)
-		}
-		return nil
+		return r.swap(ctx, dir, project.Name, env, out)
 	}); f != nil {
 		res = fail(StepSwap, f)
 		return r.rollBack(ctx, res, project, dir)
@@ -371,6 +368,18 @@ func (r *run) deploy(ctx context.Context) Result {
 	})
 	res.Status = projects.StatusSucceeded
 	return res
+}
+
+// swap starts the version in dir; a deploy by hand replaces every container, even an unchanged one.
+func (r *run) swap(ctx context.Context, dir string, project string, env []string, out io.Writer) *failure {
+	recreate := r.req.Trigger == projects.TriggerManual
+	if recreate {
+		fmt.Fprintln(out, "deployed by hand: every container is replaced with a new one")
+	}
+	if err := r.d.compose.Up(ctx, dir, project, env, recreate, out); err != nil {
+		return permanent(err)
+	}
+	return nil
 }
 
 // step runs fn as the named step, with its timeout, its output scrubbed and logged, and its record.
@@ -813,7 +822,7 @@ func (r *run) rollBack(ctx context.Context, res Result, project compose.Project,
 			}
 		}
 		env = append(append([]string{}, env...), deployVars(prevSHA, r.req.Project.DeployedVersion)...)
-		if err := r.d.compose.Up(ctx, prevDir, project.Name, env, out); err != nil {
+		if err := r.d.compose.Up(ctx, prevDir, project.Name, env, false, out); err != nil {
 			return permanent(err)
 		}
 		return nil
