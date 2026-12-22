@@ -241,6 +241,11 @@ func (f *fakeDocker) Tag(ctx context.Context, source string, target string) erro
 	f.tags[target] = source
 	return nil
 }
+func (f *fakeDocker) ImageID(ctx context.Context, ref string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tags[ref], nil
+}
 func (f *fakeDocker) Tags(ctx context.Context, repository string, prefix string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -619,6 +624,46 @@ func TestRedeploySameCommit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.root, "website", sha1[:12], "compose.yaml")); err != nil {
 		t.Errorf("the running version's folder is gone: %v", err)
+	}
+}
+
+// A recovery starts the deployed version from its kept images; anything else, or a missing image, builds.
+func TestRecoveryReusesKeptImages(t *testing.T) {
+	kept := "website-web:lh-" + sha1[:12]
+	for _, c := range []struct {
+		name    string
+		trigger string
+		sha     string
+		gone    bool
+		builds  int
+	}{
+		{"a recovery", projects.TriggerReconcile, sha1, false, 0},
+		{"a recovery without the image", projects.TriggerReconcile, sha1, true, 1},
+		{"a recovery of another version", projects.TriggerReconcile, sha2, false, 1},
+		{"a deploy by hand", projects.TriggerManual, sha1, false, 1},
+		{"a check", projects.TriggerCheck, sha1, false, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			p := deployed(t, e)
+			e.docker.set("website", "web", "web-1", "img-1", healthy)
+			e.docker.tags[kept], e.docker.tags["website-web"] = "img-1", "img-moved"
+			if c.gone {
+				e.docker.containers["website"] = nil
+				delete(e.docker.tags, kept)
+			}
+			before := len(e.compose.builds)
+			res := e.d.Deploy(context.Background(), Request{Project: p, SHA: c.sha, Trigger: c.trigger, Token: "t"})
+			if res.Status != projects.StatusSucceeded {
+				t.Fatalf("Deploy = %+v\n%s", res, e.log)
+			}
+			if got := len(e.compose.builds) - before; got != c.builds {
+				t.Errorf("%d builds, want %d", got, c.builds)
+			}
+			if c.builds == 0 && e.docker.tags["website-web"] != "img-1" {
+				t.Errorf("starts %q, want the kept image", e.docker.tags["website-web"])
+			}
+		})
 	}
 }
 
