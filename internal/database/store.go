@@ -72,7 +72,10 @@ func (d *Database) List(ctx context.Context) ([]projects.Project, error) {
 		}
 		list = append(list, p)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("database: list projects: %w", err)
+	}
+	return list, nil
 }
 
 func (d *Database) Get(ctx context.Context, name string) (projects.Project, error) {
@@ -400,7 +403,10 @@ func (d *Database) deployments(ctx context.Context, p projects.Project, limit in
 		list = append(list, dep)
 		ids = append(ids, id)
 	}
-	return list, ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("database: history of %q: %w", p.Name, err)
+	}
+	return list, ids, nil
 }
 
 func (d *Database) History(ctx context.Context, name string, limit int) ([]projects.Deployment, error) {
@@ -442,5 +448,8 @@ func (d *Database) Deployment(ctx context.Context, name string, n int) (projects
 		}
 		dep.Steps = append(dep.Steps, st)
 	}
-	return dep, rows.Err()
+	if err := rows.Err(); err != nil {
+		return projects.Deployment{}, fmt.Errorf("database: steps of a deployment of %q: %w", p.Name, err)
+	}
+	return dep, nil
 }

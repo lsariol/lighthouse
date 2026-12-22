@@ -51,7 +51,10 @@ func (d *Database) RecentDeployments(ctx context.Context, q api.DeploymentQuery)
 		}
 		list = append(list, dep)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("database: list deployments: %w", err)
+	}
+	return list, nil
 }
 
 // DeploymentByID returns one deployment with its steps, or projects.ErrNoDeployment, for lighthouse-api.
@@ -82,7 +85,10 @@ func (d *Database) DeploymentByID(ctx context.Context, id int64) (api.Deployment
 		s.StartedAt, s.FinishedAt = s.StartedAt.UTC(), s.FinishedAt.UTC()
 		out.Steps = append(out.Steps, s)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return api.DeploymentDetail{}, fmt.Errorf("database: get deployment %d's steps: %w", id, err)
+	}
+	return out, nil
 }
 
 // RecentReleases returns the newest limit releases of project, or of every project for "", for lighthouse-api.
@@ -121,5 +127,8 @@ func (d *Database) RecentReleases(ctx context.Context, project string, limit int
 		}
 		list = append(list, r)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("database: list releases: %w", err)
+	}
+	return list, nil
 }
