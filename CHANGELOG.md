@@ -2,6 +2,26 @@
 
 All notable changes to Lighthouse. Versions follow [semantic versioning](https://semver.org).
 
+## v1.7.0 (2026-12-22)
+
+A project with only one of its services down is noticed and brought back, and Lighthouse's own updates build faster.
+
+### Added
+- **Lighthouse remembers a service stopped on purpose:** `stop <name>:<service>` keeps that one service down while the rest of the project runs, until it's started or the project is deployed again. `status` shows it as `stopped on purpose`.
+
+### Fixed
+- **A project that's partly down is brought back:** a service that stopped, or whose container was removed, used to go unnoticed as long as another service of the project ran. Lighthouse now compares the running containers with the services of the deployed version, every minute. It starts what stopped, and deploys the version again only if that isn't enough.
+- **`status` shows a service without a container:** as `missing`, with the project `degraded` instead of `running`.
+- **Bringing a project back doesn't build it again:** it starts from the images kept from its last deploy, so the services that still run aren't replaced. It builds only if an image is gone.
+- **A project that can't be brought back isn't tried every minute:** the wait doubles after each failure, from 1 minute up to 30.
+- **A Dockerfile that can't be read fails the deploy at `test`:** it used to count as one without a `test` stage.
+- **Failures say why:** when `status` shows a project's state as `unknown`, the log has the reason, and a database error while changing a project starts with `database:`.
+
+### Changed
+- **Builds reuse Go's compiled packages:** Lighthouse's own Dockerfile keeps them in a build cache, so only what changed is compiled.
+- **Migration `00009`** adds a column to `lighthouse.projects`. The previous version runs on the new schema, so a rollback works.
+- **After updating, stop again any single service you want down:** earlier versions didn't record `stop <name>:<service>`, so a service stopped before the update is started again.
+
 ## v1.6.3 (2026-12-21)
 
 ### Fixed
