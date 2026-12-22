@@ -213,17 +213,21 @@ func (s *Server) require(next http.HandlerFunc) http.HandlerFunc {
 type refusals struct {
 	mu      sync.Mutex
 	logged  time.Time
+	since   time.Time // the first pending refusal
 	pending int
 }
 
 func (f *refusals) note(log *slog.Logger, now time.Time, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.pending == 0 {
+		f.since = now
+	}
 	f.pending++
 	if now.Sub(f.logged) < time.Minute {
 		return
 	}
-	log.Warn("refused requests", "count", f.pending, "since", f.logged.UTC().Format(time.RFC3339),
+	log.Warn("refused requests", "count", f.pending, "since", f.since.UTC().Format(time.RFC3339),
 		"latest", "an unknown token", "path", r.URL.Path, "from", r.RemoteAddr)
 	f.logged, f.pending = now, 0
 }
