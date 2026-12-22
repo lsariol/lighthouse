@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -139,6 +140,25 @@ func TestEveryEndpointNeedsAToken(t *testing.T) {
 			if code, body := get(t, s, path, token); code != http.StatusUnauthorized || body["error"] == nil {
 				t.Errorf("%s with token %q = %d %v", path, token, code, body)
 			}
+		}
+	}
+}
+
+func TestRefusedRequestsSaySinceWhen(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	var f refusals
+	for _, after := range []time.Duration{0, 10 * time.Second, 30 * time.Second, 70 * time.Second} {
+		f.note(log, now.Add(after), httptest.NewRequest(http.MethodGet, "/v1/projects", nil))
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	want := []string{"count=1 since=2026-11-19T12:00:00Z", "count=3 since=2026-11-19T12:00:10Z"}
+	if len(lines) != len(want) {
+		t.Fatalf("%d lines, want %d:\n%s", len(lines), len(want), out.String())
+	}
+	for i := range want {
+		if !strings.Contains(lines[i], want[i]) {
+			t.Errorf("line %d = %s, want %s", i+1, lines[i], want[i])
 		}
 	}
 }
