@@ -26,6 +26,7 @@ const (
 	queryTimeout   = 3 * time.Second
 	requestTimeout = 5 * time.Second
 	connectRetry   = 5 * time.Second
+	shutdownWait   = 8 * time.Second // longer than a request may take, shorter than Docker's 10 seconds
 
 	defaultLimit  = 100
 	maxLimit      = 500
@@ -97,14 +98,19 @@ func known(path string) bool {
 	return slices.Contains(paths, path)
 }
 
-// Serve listens on addr until ctx ends, connecting to the database in the background.
+// Serve listens on addr until ctx ends, then finishes the requests in progress.
 func (s *Server) Serve(ctx context.Context, addr string) error {
-	go s.connect(ctx)
-
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("api: listening on %s: %w", addr, err)
 	}
+	return s.serve(ctx, ln)
+}
+
+// serve is Serve on ln, connecting to the database in the background.
+func (s *Server) serve(ctx context.Context, ln net.Listener) error {
+	go s.connect(ctx)
+
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -113,18 +119,21 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
 		if err := srv.Shutdown(shutdown); err != nil {
 			s.opts.Log.Warn("API shutdown cut short", "err", err)
 		}
 	}()
-	s.opts.Log.Info("API listening", "addr", addr, "consumers", len(s.creds))
+	s.opts.Log.Info("API listening", "addr", ln.Addr().String(), "consumers", len(s.creds))
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("api: %w", err)
 	}
+	<-drained // srv.Serve returns as soon as the shutdown starts
 	return nil
 }
 

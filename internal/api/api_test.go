@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -282,6 +283,64 @@ func TestUnknownPathsAndMethods(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST /v1/deployments/3 = %d", rec.Code)
+	}
+}
+
+// blockingReader answers List only once release is closed.
+type blockingReader struct {
+	fakeReader
+	started, release chan struct{}
+}
+
+func (r *blockingReader) List(ctx context.Context) ([]projects.Project, error) {
+	close(r.started)
+	<-r.release
+	return nil, nil
+}
+
+func TestShutdownFinishesRequests(t *testing.T) {
+	db := &blockingReader{started: make(chan struct{}), release: make(chan struct{})}
+	s := newServer(t, db)
+	s.opts.OpenReader = func(context.Context) (Reader, error) { return db, nil }
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- s.serve(ctx, ln) }()
+
+	status := make(chan string, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/v1/projects", nil)
+		req.Header.Set("Authorization", "Bearer "+vistaToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			status <- err.Error()
+			return
+		}
+		resp.Body.Close()
+		status <- resp.Status
+	}()
+	select {
+	case <-db.started:
+	case got := <-status:
+		t.Fatalf("the request ended before it reached the database: %s", got)
+	}
+
+	stop()
+	select {
+	case err := <-served:
+		t.Errorf("serve returned (%v) with a request still running", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(db.release)
+	if got := <-status; got != "200 OK" {
+		t.Errorf("the request in progress got %q", got)
+	}
+	if err := <-served; err != nil {
+		t.Errorf("serve = %v", err)
 	}
 }
 
