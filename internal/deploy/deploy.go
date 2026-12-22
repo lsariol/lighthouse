@@ -42,6 +42,7 @@ type Docker interface {
 	ProjectContainers(ctx context.Context, project string) ([]docker.Container, error)
 	NetworkNames(ctx context.Context, network string) ([]docker.NetworkName, error)
 	Inspect(ctx context.Context, id string) (docker.Detail, error)
+	ImageID(ctx context.Context, ref string) (string, error)
 	Tag(ctx context.Context, source string, target string) error
 	Tags(ctx context.Context, repository string, prefix string) ([]string, error)
 	Untag(ctx context.Context, ref string) error
@@ -299,7 +300,12 @@ func (r *run) deploy(ctx context.Context) Result {
 		return fail(StepCheck, f)
 	}
 
+	reuse := r.imagesKept(ctx, project)
 	if f := r.step(ctx, StepTest, func(ctx context.Context, out io.Writer) *failure {
+		if reuse {
+			fmt.Fprintln(out, "the test stage isn't run again: this version passed it when it was deployed, and its images are kept")
+			return nil
+		}
 		return r.test(ctx, project, out)
 	}); f != nil {
 		r.removeUnlessCurrent(dir)
@@ -324,7 +330,7 @@ func (r *run) deploy(ctx context.Context) Result {
 	env = append(append([]string{}, env...), deployVars(r.req.SHA, r.req.Version)...)
 
 	if f := r.step(ctx, StepBuild, func(ctx context.Context, out io.Writer) *failure {
-		return r.build(ctx, dir, project, env, out)
+		return r.build(ctx, dir, project, env, reuse, out)
 	}); f != nil {
 		r.removeUnlessCurrent(dir)
 		return fail(StepBuild, f)
@@ -646,8 +652,28 @@ func (r *run) fetchSecrets(ctx context.Context, keys []string, out io.Writer) ([
 	return env, nil
 }
 
-// build tags the running images for a rollback, then builds the new ones tagged with the commit.
-func (r *run) build(ctx context.Context, dir string, project compose.Project, env []string, out io.Writer) *failure {
+// imagesKept reports whether this brings back the deployed version and every image it built is still there.
+func (r *run) imagesKept(ctx context.Context, project compose.Project) bool {
+	if r.req.Trigger != projects.TriggerReconcile || r.req.SHA != r.req.Project.DeployedSHA {
+		return false
+	}
+	for _, s := range project.Services {
+		if !s.Build {
+			continue
+		}
+		id, err := r.d.docker.ImageID(ctx, rollbackRef(s.ImageName(project.Name), r.req.SHA))
+		if err != nil {
+			r.log.Warn("can't tell whether the images are kept, so they're built again", "err", err)
+		}
+		if err != nil || id == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// build tags the running images for a rollback, then builds the new ones, or reuses the kept ones, tagged with the commit.
+func (r *run) build(ctx context.Context, dir string, project compose.Project, env []string, reuse bool, out io.Writer) *failure {
 	running, err := r.d.docker.ProjectContainers(ctx, project.Name)
 	if err != nil {
 		return transient(err)
@@ -664,6 +690,20 @@ func (r *run) build(ctx context.Context, dir string, project compose.Project, en
 				}
 			}
 		}
+	}
+
+	if reuse {
+		// A rebuilt image has a new ID, which would replace the services that still run.
+		fmt.Fprintln(out, "using the images kept from this version's deploy")
+		for _, s := range project.Services {
+			if s.Build {
+				image := s.ImageName(project.Name)
+				if err := r.d.docker.Tag(ctx, rollbackRef(image, r.req.SHA), image); err != nil {
+					return transient(err)
+				}
+			}
+		}
+		return nil
 	}
 
 	if err := r.d.compose.Build(ctx, dir, project.Name, env, out); err != nil {

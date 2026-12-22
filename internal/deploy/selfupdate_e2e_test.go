@@ -49,6 +49,11 @@ services:
       interval: 1s
       retries: 3
       start_period: 3s
+  api:
+    build: .
+    command: ["sleep", "600"]
+    init: true
+    restart: unless-stopped
 `,
 			"Dockerfile": "FROM " + base + "\nCMD [\"/lighthouse\", \"serve\"]\n",
 		}
@@ -65,8 +70,10 @@ services:
 		runner.RemoveContainer(context.Background(), HelperName)
 		for _, sha := range []string{sha1, sha2} {
 			d.Untag(context.Background(), project+"-app:lh-"+sha[:12])
+			d.Untag(context.Background(), project+"-api:lh-"+sha[:12])
 		}
 		d.Untag(context.Background(), project+"-app")
+		d.Untag(context.Background(), project+"-api")
 	})
 
 	source := &fakeSource{}
@@ -153,5 +160,22 @@ services:
 	}
 	if after := containerID(); after == "" || after == before {
 		t.Errorf("a deploy by hand of the running version kept its container %s", before)
+	}
+
+	// Bringing back a removed second service (as lighthouse-api is) leaves the main one running.
+	before = containerID()
+	if err := exec.Command("docker", "rm", "-f", project+"-api-1").Run(); err != nil {
+		t.Fatal(err)
+	}
+	h = finish(sha1, "v1.0.0", true, "LHSELFTEST_TOKEN", projects.TriggerReconcile)
+	if h.Status != projects.StatusSucceeded {
+		logs, _ := exec.Command("docker", "logs", HelperName).CombinedOutput()
+		t.Fatalf("recovery: %s (%s)\nhelper:\n%s", h.Status, h.Error, logs)
+	}
+	if err := exec.Command("docker", "inspect", project+"-api-1").Run(); err != nil {
+		t.Error("the removed service wasn't brought back")
+	}
+	if after := containerID(); after != before {
+		t.Errorf("bringing back a removed service replaced the main one: %s, was %s", after, before)
 	}
 }
