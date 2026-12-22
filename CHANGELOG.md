@@ -2,6 +2,17 @@
 
 All notable changes to Lighthouse. Versions follow [semantic versioning](https://semver.org).
 
+## v1.6.3 (2026-12-21)
+
+### Fixed
+- **`lighthouse-api` finishes the requests in progress before it stops:** a deploy or a restart used to cut them off. It waits up to 8 seconds, within the 10 Docker allows.
+- **The first `refused requests` log line says when the refusals began:** its `since` used to be year 1.
+- **Database errors while reading a list say where they come from:** `database:` and what was being read.
+- **README:** the first install checks out the newest release by itself, instead of naming one that goes out of date.
+
+### Changed
+- Both services carry the label `com.mobasity.group: infrastructure`, which marks them as part of the server rather than an app.
+
 ## v1.6.2 (2026-12-16)
 
 ### Fixed
