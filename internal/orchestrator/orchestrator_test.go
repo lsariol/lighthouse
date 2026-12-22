@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lsariol/lighthouse/internal/compose"
 	"github.com/lsariol/lighthouse/internal/deploy"
 	"github.com/lsariol/lighthouse/internal/docker"
 	"github.com/lsariol/lighthouse/internal/github"
@@ -222,6 +223,11 @@ type fakeDeployer struct {
 	handOffs []deploy.HandOff
 	forgot   int
 	updating map[string]bool
+	services map[string][]compose.Service
+}
+
+func (f *fakeDeployer) Services(ctx context.Context, p projects.Project) ([]compose.Service, error) {
+	return f.services[p.Name], nil
 }
 
 func (f *fakeDeployer) HandOffInProgress(project string) bool {
@@ -1006,6 +1012,13 @@ func TestNoSecondDeployAfterADeployByHand(t *testing.T) {
 type fakeContainers struct {
 	byProject map[string][]docker.Container
 	policy    string
+	started   []string
+	startErr  error
+}
+
+func (f *fakeContainers) Start(ctx context.Context, id string) error {
+	f.started = append(f.started, id)
+	return f.startErr
 }
 
 func (f *fakeContainers) ProjectContainers(ctx context.Context, project string) ([]docker.Container, error) {
@@ -1076,6 +1089,118 @@ func (p *policyByID) Inspect(ctx context.Context, id string) (docker.Detail, err
 		return docker.Detail{RestartPolicy: pol}, nil
 	}
 	return p.fakeContainers.Inspect(ctx, id)
+}
+
+// partly is a project "sonar" whose agent and proxy should both run.
+func partly(t *testing.T) (*Orchestrator, *projectstest.Store, *fakeDeployer, *fakeContainers, func(agent ...docker.Container)) {
+	t.Helper()
+	o, store, d, clk := setup(t, newGitHub(map[string]string{"sonar": "s1"}), "sonar")
+	o.Scan(context.Background())
+	d.deployed = nil
+	d.services = map[string][]compose.Service{"sonar": {{Name: "agent", LongRunning: true}, {Name: "migrate"}, {Name: "proxy", LongRunning: true}}}
+	cs := &fakeContainers{policy: "unless-stopped", byProject: map[string][]docker.Container{}}
+	o.containers = cs
+	pass := func(agent ...docker.Container) {
+		cs.byProject["sonar"] = append(agent, docker.Container{ID: "p", Service: "proxy", State: "running"})
+		o.Reconcile(context.Background())
+		clk.advance(ReconcileEvery)
+	}
+	return o, store, d, cs, pass
+}
+
+var exitedAgent = docker.Container{ID: "a", Service: "agent", State: "exited"}
+
+func TestReconcileStartsAStoppedService(t *testing.T) {
+	_, _, d, cs, pass := partly(t)
+	pass(exitedAgent)
+	if len(cs.started) != 0 {
+		t.Errorf("started %v on the first pass", cs.started)
+	}
+	pass(exitedAgent)
+	if !slices.Equal(cs.started, []string{"a"}) || d.count() != 0 {
+		t.Errorf("second pass: started %v, deployed %s; want only the agent started", cs.started, d.list())
+	}
+	pass(docker.Container{ID: "a", Service: "agent", State: "running"})
+	pass(exitedAgent)
+	pass(exitedAgent)
+	if len(cs.started) != 2 || d.count() != 0 {
+		t.Errorf("down again later: started %v, deployed %s; want it started again", cs.started, d.list())
+	}
+	pass(exitedAgent)
+	if len(cs.started) != 2 || d.list() != "sonar@s1" {
+		t.Errorf("starting wasn't enough: started %v, deployed %s; want one deploy", cs.started, d.list())
+	}
+}
+
+func TestReconcileDeploysWhenAServiceCantStart(t *testing.T) {
+	_, _, d, cs, pass := partly(t)
+	pass()
+	pass()
+	if len(cs.started) != 0 || d.list() != "sonar@s1" {
+		t.Errorf("a removed container: started %v, deployed %s; want one deploy", cs.started, d.list())
+	}
+
+	_, _, d, cs, pass = partly(t)
+	cs.startErr = errors.New("Docker: no such mount")
+	pass(exitedAgent)
+	pass(exitedAgent)
+	if len(cs.started) != 1 || d.list() != "sonar@s1" {
+		t.Errorf("a failed start: started %v, deployed %s; want one of each", cs.started, d.list())
+	}
+}
+
+func TestReconcileLeavesAServiceStoppedOnPurpose(t *testing.T) {
+	_, store, d, cs, pass := partly(t)
+	store.SetServiceStopped(context.Background(), "sonar", "agent", true)
+	for range 3 {
+		pass(exitedAgent)
+		pass()
+	}
+	if len(cs.started) != 0 || d.count() != 0 {
+		t.Errorf("started %v, deployed %s", cs.started, d.list())
+	}
+}
+
+// A project that can't be brought back isn't rebuilt every minute.
+func TestReconcileWaitsLongerAfterEachFailure(t *testing.T) {
+	_, _, d, _, pass := partly(t)
+	d.result = func(deploy.Request) deploy.Result {
+		return deploy.Result{Status: projects.StatusFailed, FailureKind: projects.FailurePermanent, FailedStep: deploy.StepVerify, Err: errors.New("unhealthy")}
+	}
+	for range 17 {
+		pass()
+	}
+	if d.count() != 5 {
+		t.Errorf("%d deploys in 17 minutes, want 5 (waits of 1, 2, 4 and 8 minutes)", d.count())
+	}
+}
+
+// A recovery that waited behind a deploy that fixed the project does nothing.
+func TestReconcileChecksAgainAfterItsTurn(t *testing.T) {
+	o, store, d, cs, pass := partly(t)
+	ctx := context.Background()
+	pass(exitedAgent)
+
+	for name, recover := range map[string]func() error{
+		"start": func() error { return o.startDown(ctx, get(t, store, "sonar")) },
+		"deploy": func() error {
+			return o.deploy(ctx, get(t, store, "sonar"), target{sha: "s1"}, projects.TriggerReconcile)
+		},
+	} {
+		cs.byProject["sonar"][0].State = "exited"
+		o.turn.acquire(ctx, 0)
+		done := make(chan error)
+		go func() { done <- recover() }()
+		waitFor(t, &o.turn, 1)
+		cs.byProject["sonar"][0].State = "running"
+		o.turn.release()
+		if err := <-done; err != nil || len(cs.started) != 0 || d.count() != 0 {
+			t.Errorf("%s: %v, started %v, deployed %s", name, err, cs.started, d.list())
+		}
+	}
+	if err := o.deploy(ctx, get(t, store, "sonar"), target{sha: "older"}, projects.TriggerReconcile); err != nil || d.count() != 0 {
+		t.Errorf("a version replaced meanwhile: %v, deployed %s", err, d.list())
+	}
 }
 
 func TestComposeProjectConflict(t *testing.T) {

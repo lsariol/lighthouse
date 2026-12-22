@@ -47,13 +47,13 @@ func constraintError(err error) error {
 
 const projectColumns = `name, repo_owner, repo_name, created_at, coalesce(compose_project, ''),
 	coalesce(deployed_sha, ''), coalesce(deployed_version, ''), coalesce(highest_version, ''), deployed_at, last_checked_at, check_count, coalesce(last_error, ''), last_error_at,
-	failure_count, coalesce(failing_sha, ''), broken, deploy_mode, tier, stopped, coalesce(held_sha, ''), releases_tracked_at IS NOT NULL, kind`
+	failure_count, coalesce(failing_sha, ''), broken, deploy_mode, tier, stopped, coalesce(held_sha, ''), releases_tracked_at IS NOT NULL, kind, stopped_services`
 
 func scanProject(row pgx.Row) (projects.Project, error) {
 	var p projects.Project
 	err := row.Scan(&p.Name, &p.Repo.Owner, &p.Repo.Name, &p.CreatedAt, &p.ComposeProject,
 		&p.DeployedSHA, &p.DeployedVersion, &p.HighestVersion, &p.DeployedAt, &p.LastCheckedAt, &p.Checks, &p.LastError, &p.LastErrorAt,
-		&p.FailureCount, &p.FailingSHA, &p.Broken, &p.Mode, &p.Tier, &p.Stopped, &p.HeldSHA, &p.ReleasesTracked, &p.Kind)
+		&p.FailureCount, &p.FailingSHA, &p.Broken, &p.Mode, &p.Tier, &p.Stopped, &p.HeldSHA, &p.ReleasesTracked, &p.Kind, &p.StoppedServices)
 	return p, err
 }
 
@@ -152,7 +152,13 @@ func (d *Database) SetHeld(ctx context.Context, name string, sha string) error {
 }
 
 func (d *Database) SetStopped(ctx context.Context, name string, stopped bool) error {
-	return d.exec(ctx, `UPDATE lighthouse.projects SET stopped = $2, updated_at = now() WHERE lower(name) = lower($1)`, name, stopped)
+	return d.exec(ctx, `UPDATE lighthouse.projects SET stopped = $2, stopped_services = '{}', updated_at = now() WHERE lower(name) = lower($1)`, name, stopped)
+}
+
+func (d *Database) SetServiceStopped(ctx context.Context, name string, service string, stopped bool) error {
+	return d.exec(ctx, `UPDATE lighthouse.projects
+		SET stopped_services = array_remove(stopped_services, $2) || CASE WHEN $3 THEN ARRAY[$2::text] ELSE '{}' END, updated_at = now()
+		WHERE lower(name) = lower($1)`, name, service, stopped)
 }
 
 func (d *Database) RecordCheck(ctx context.Context, name string, checkErr error) error {
@@ -195,6 +201,12 @@ func (d *Database) RecordDeployment(ctx context.Context, dep projects.Deployment
 				VALUES ($1, $2, $3, $4, $5, $6, nullif($7, ''))`,
 				depID, i+1, st.Name, st.Status, st.StartedAt, st.FinishedAt, projects.LogText(st.Log)); err != nil {
 				return fmt.Errorf("database: record deployment step %s: %w", st.Name, err)
+			}
+		}
+
+		if dep.Swapped() {
+			if _, err := tx.Exec(ctx, `UPDATE lighthouse.projects SET stopped_services = '{}' WHERE id = $1`, id); err != nil {
+				return fmt.Errorf("database: record deployment: %w", err)
 			}
 		}
 

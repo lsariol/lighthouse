@@ -108,6 +108,9 @@ type Deployer struct {
 
 	mu             sync.Mutex
 	lastCachePrune time.Time
+
+	servicesMu sync.Mutex
+	services   map[string]deployedServices // by compose project
 }
 
 func New(c Compose, d Docker, s Source, sec Secrets, opts Options) *Deployer {
@@ -136,7 +139,7 @@ func New(c Compose, d Docker, s Source, sec Secrets, opts Options) *Deployer {
 		poll = 2 * time.Second
 	}
 	return &Deployer{compose: c, docker: d, source: s, secrets: sec, root: opts.Root, storage: opts.Storage, backups: opts.Backups, self: opts.Self, policy: opts.Policy,
-		timeouts: t, output: output, log: log.With("component", "deploy"), poll: poll}
+		timeouts: t, output: output, log: log.With("component", "deploy"), poll: poll, services: map[string]deployedServices{}}
 }
 
 // Request is one deploy.

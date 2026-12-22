@@ -3,6 +3,7 @@ package projectstest
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +257,50 @@ func RunStoreTests(t *testing.T, open func(t *testing.T) projects.Store) {
 		s.RecordDeployment(ctx, dep)
 		if p, _ = s.Get(ctx, "cove"); p.DeployedVersion != "" || p.HighestVersion != "v1.2.0" {
 			t.Errorf("a branch deploy: version %q, highest %q", p.DeployedVersion, p.HighestVersion)
+		}
+	})
+
+	t.Run("StoppedServices", func(t *testing.T) {
+		s := open(t)
+		s.Add(ctx, "sonar", plop)
+		want := func(when string, services ...string) {
+			t.Helper()
+			if p, _ := s.Get(ctx, "sonar"); !slices.Equal(p.StoppedServices, services) {
+				t.Errorf("%s: stopped services %q, want %q", when, p.StoppedServices, services)
+			}
+		}
+		stop := func(service string, stopped bool) {
+			t.Helper()
+			if err := s.SetServiceStopped(ctx, "SONAR", service, stopped); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want("a new project")
+		stop("agent", true)
+		stop("proxy", true)
+		stop("agent", true)
+		want("two stopped, one of them twice", "proxy", "agent")
+		stop("proxy", false)
+		stop("never-stopped", false)
+		want("one started again", "agent")
+
+		now := time.Now().Truncate(time.Millisecond)
+		dep := projects.Deployment{Project: "sonar", SHA: "aaa", Trigger: projects.TriggerCheck, StartedAt: now, FinishedAt: now,
+			Status: projects.StatusFailed, FailureKind: projects.FailureTransient}
+		s.RecordDeployment(ctx, dep)
+		want("a deploy that failed before the swap", "agent")
+		for _, status := range []string{projects.StatusRolledBack, projects.StatusSucceeded} {
+			stop("agent", true)
+			dep.Status = status
+			s.RecordDeployment(ctx, dep)
+			want("a deploy that " + status)
+		}
+
+		stop("agent", true)
+		s.SetStopped(ctx, "sonar", false)
+		want("the whole project started")
+		if err := s.SetServiceStopped(ctx, "gone", "x", true); !errors.Is(err, projects.ErrNotFound) {
+			t.Errorf("SetServiceStopped of a missing project = %v", err)
 		}
 	})
 

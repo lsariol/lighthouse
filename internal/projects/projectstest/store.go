@@ -198,7 +198,27 @@ func (s *Store) SetStopped(ctx context.Context, name string, stopped bool) error
 	if i < 0 {
 		return projects.ErrNotFound
 	}
-	s.projects[i].Stopped = stopped
+	s.projects[i].Stopped, s.projects[i].StoppedServices = stopped, nil
+	return nil
+}
+
+func (s *Store) SetServiceStopped(ctx context.Context, name string, service string, stopped bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.index(name)
+	if i < 0 {
+		return projects.ErrNotFound
+	}
+	var list []string
+	for _, other := range s.projects[i].StoppedServices {
+		if other != service {
+			list = append(list, other)
+		}
+	}
+	if stopped {
+		list = append(list, service)
+	}
+	s.projects[i].StoppedServices = list
 	return nil
 }
 
@@ -239,6 +259,9 @@ func (s *Store) RecordDeployment(ctx context.Context, d projects.Deployment) err
 	d.Steps = steps
 	s.deployments = append(s.deployments, d)
 
+	if d.Swapped() {
+		p.StoppedServices = nil
+	}
 	finished := d.FinishedAt
 	if d.Status == projects.StatusSucceeded {
 		p.DeployedSHA, p.DeployedVersion, p.DeployedAt = d.SHA, d.Version, &finished
