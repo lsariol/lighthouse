@@ -136,6 +136,13 @@ func TestTestStage(t *testing.T) {
 	if len(e.compose.stages) != 0 || !strings.Contains(res.Steps[3].Log, "no test stage") {
 		t.Errorf("stages %v, log %q", e.compose.stages, res.Steps[3].Log)
 	}
+
+	e = newEnv(t)
+	e.source.archive = tarball(t, map[string]string{"compose.yaml": "services: {}"})
+	res = e.deploy(t, landing, sha1)
+	if res.FailedStep != StepTest || res.FailureKind != projects.FailurePermanent || !strings.Contains(res.Err.Error(), "web's Dockerfile can't be read") {
+		t.Errorf("no Dockerfile: step %s, kind %s, err %v", res.FailedStep, res.FailureKind, res.Err)
+	}
 }
 
 func TestDryCheck(t *testing.T) {

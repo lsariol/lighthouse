@@ -113,7 +113,7 @@ func runServe(withShell bool) {
 	}
 	defer dockerClient.Close()
 
-	d := daemon.New(cfg, version, dockerClient, compose.Runner{})
+	d := daemon.New(cfg, version, dockerClient, compose.Runner{}, log)
 
 	controlDone := make(chan error, 1)
 	go func() { controlDone <- control.Serve(ctx, cfg.ControlSocket, d, log.With("component", "control")) }()

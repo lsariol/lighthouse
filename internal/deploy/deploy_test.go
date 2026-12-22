@@ -288,7 +288,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{
 		root:    t.TempDir(),
-		source:  &fakeSource{archive: tarball(t, map[string]string{"compose.yaml": "services: {}", "start.sh": "#!/bin/sh\n"})},
+		source:  &fakeSource{archive: tarball(t, map[string]string{"compose.yaml": "services: {}", "Dockerfile": "FROM alpine\n", "start.sh": "#!/bin/sh\n"})},
 		secrets: &fakeSecrets{values: map[string]string{"WEBSITE_DATABASE_URL": "postgres://app:hunter22@sparkdb/db"}},
 		docker:  newFakeDocker(),
 		log:     &bytes.Buffer{},

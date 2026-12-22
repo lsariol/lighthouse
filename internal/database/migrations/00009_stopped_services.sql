@@ -1,5 +1,4 @@
--- projects.stopped_services: the services stopped on purpose (`stop <name>:<service>`),
--- so the reconcile loop leaves them down while the rest of the project runs.
+-- projects.stopped_services: the services stopped on purpose, which the reconcile loop leaves down.
 
 -- +goose Up
 ALTER TABLE lighthouse.projects

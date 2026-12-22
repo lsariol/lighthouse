@@ -26,11 +26,11 @@ const (
 	nameCheck       = "projects_name_check"          // the name's format
 )
 
-// constraintError maps a unique or check violation to a projects error.
+// constraintError maps a unique or check violation to a projects error, and says where any other comes from.
 func constraintError(err error) error {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {
-		return err
+		return fmt.Errorf("database: change a project: %w", err)
 	}
 	switch {
 	case pgErr.Code == uniqueViolation && pgErr.ConstraintName == nameKey:
@@ -42,7 +42,7 @@ func constraintError(err error) error {
 	case pgErr.Code == checkViolation && pgErr.ConstraintName == nameCheck:
 		return projects.ErrInvalidName
 	}
-	return err
+	return fmt.Errorf("database: change a project: %w", err)
 }
 
 const projectColumns = `name, repo_owner, repo_name, created_at, coalesce(compose_project, ''),

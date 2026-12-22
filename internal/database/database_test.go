@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lsariol/lighthouse/internal/github"
 	"github.com/lsariol/lighthouse/internal/projects"
 	"github.com/lsariol/lighthouse/internal/projects/projectstest"
@@ -139,6 +140,18 @@ func TestPoolConfigCapsConnections(t *testing.T) {
 		if cfg.MaxConns != want {
 			t.Errorf("MaxConns for %s = %d, want %d", url, cfg.MaxConns, want)
 		}
+	}
+}
+
+func TestChangingAProjectSaysWhereItFailed(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://x:y@127.0.0.1:1/db?connect_timeout=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	err = (&Database{pool: pool}).SetHeld(context.Background(), "website", "abc")
+	if err == nil || !strings.HasPrefix(err.Error(), "database: ") || !IsUnreachable(err) {
+		t.Errorf("SetHeld without a database = %v (unreachable: %v)", err, IsUnreachable(err))
 	}
 }
 
