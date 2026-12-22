@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -62,6 +63,7 @@ type Daemon struct {
 	version    string
 	containers Containers
 	compose    Compose
+	log        *slog.Logger
 	started    time.Time
 
 	mu           sync.RWMutex
@@ -71,8 +73,8 @@ type Daemon struct {
 	health       Health
 }
 
-func New(cfg config.Config, version string, c Containers, cmp Compose) *Daemon {
-	return &Daemon{cfg: cfg, version: version, containers: c, compose: cmp, started: time.Now(), phase: PhaseStarting}
+func New(cfg config.Config, version string, c Containers, cmp Compose, log *slog.Logger) *Daemon {
+	return &Daemon{cfg: cfg, version: version, containers: c, compose: cmp, log: log.With("component", "daemon"), started: time.Now(), phase: PhaseStarting}
 }
 
 // SetPhase records how far startup has got.
@@ -125,11 +127,13 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 
 	s.Database = "reachable"
 	if err := health.Ping(ctx); err != nil {
+		d.log.Warn("the database can't be reached", "err", err)
 		s.Database = "unreachable"
 		return s, nil
 	}
 	switch have, want, err := health.SchemaVersion(ctx); {
 	case err != nil:
+		d.log.Warn("the database's schema version can't be read", "err", err)
 		s.Schema = "unknown"
 	case have < want:
 		s.Schema = fmt.Sprintf("version %d (this Lighthouse needs %d)", have, want)
@@ -148,11 +152,17 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 			continue
 		}
 		list[i].State = "unknown"
-		if p, err := store.Get(ctx, list[i].Name); err == nil {
-			if services, err := o.Services(ctx, p); err == nil {
-				addServices(&list[i], services)
-			}
+		p, err := store.Get(ctx, list[i].Name)
+		if err != nil {
+			d.log.Warn("a project's state is unknown", "project", list[i].Name, "err", err)
+			continue
 		}
+		services, err := o.Services(ctx, p)
+		if err != nil {
+			d.log.Warn("a project's state is unknown", "project", p.Name, "err", err)
+			continue
+		}
+		addServices(&list[i], services)
 	}
 	s.Projects = list
 	all, err := store.Releases(ctx, "")

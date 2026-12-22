@@ -613,7 +613,10 @@ func (r *run) test(ctx context.Context, project compose.Project, out io.Writer) 
 		}
 		seen[s.Dockerfile] = true
 		data, err := os.ReadFile(s.Dockerfile)
-		if err != nil || !testStage.Match(data) {
+		if err != nil {
+			return permanent(fmt.Errorf("%s's Dockerfile can't be read: %w (check build: in the compose file)", s.Name, err))
+		}
+		if !testStage.Match(data) {
 			continue
 		}
 		fmt.Fprintf(out, "running the test stage of %s's Dockerfile\n", s.Name)

@@ -11,7 +11,7 @@ It's built for one person running their own projects on their own hardware, such
 - **Checks before it deploys.** A compose file that would reach outside its project (root on the host, another project's files or secrets, the Docker socket) is refused before anything is built, and a Dockerfile `test` stage runs first if there is one. Exceptions are written down, one service at a time, in [`policy.json`](policy.json).
 - **Keeps secrets out of your code.** A project's compose file names the secrets it needs, such as `${MYAPP_DATABASE_URL}`, and Lighthouse fetches them from [Cove](https://github.com/LSariol/Cove), a small self-hosted vault, at deploy time. Nothing secret lives in the repository or on disk, and the app reads ordinary environment variables.
 - **Deploys infrastructure first.** The database and the vault deploy before the apps, one at a time, after a database backup.
-- **Brings things back.** If a project's containers disappear, Lighthouse deploys what was running again.
+- **Brings things back.** If a project, or one of its services, stops or disappears, Lighthouse brings back the version that was running. What you stopped on purpose stays down.
 - **Publishes your releases.** Once a version is deployed and healthy, Lighthouse publishes its GitHub Release, with that version's notes from `CHANGELOG.md`. Libraries that aren't deployed can have their Releases published too.
 - **Updates itself.** A Lighthouse release is deployed like any project, through a short-lived helper container that puts the old version back if the new one isn't healthy.
 - **Goes back when you ask.** `rollback <name>` returns to what ran before, and it stays there until something newer is released.

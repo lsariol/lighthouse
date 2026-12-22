@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 type fakeContainers struct {
 	byProject map[string][]docker.Container
 	jobs      map[string]bool // IDs of containers without a restart policy
+	err       error           // Docker can't list the containers
 	actions   []string
 }
 
@@ -35,7 +37,7 @@ func (f *fakeContainers) Inspect(ctx context.Context, id string) (docker.Detail,
 }
 
 func (f *fakeContainers) ProjectContainers(ctx context.Context, project string) ([]docker.Container, error) {
-	return f.byProject[project], nil
+	return f.byProject[project], f.err
 }
 func (f *fakeContainers) act(verb string, id string) error {
 	f.actions = append(f.actions, verb+" "+id)
@@ -134,7 +136,7 @@ func newDaemon(t *testing.T) (*Daemon, *fakeContainers, *fakeCompose, *projectst
 		},
 	}}
 	cmp := &fakeCompose{}
-	d := New(config.Config{Env: "dev", StagingPath: t.TempDir()}, "test", c, cmp)
+	d := New(config.Config{Env: "dev", StagingPath: t.TempDir()}, "test", c, cmp, slog.Default())
 	d.Ready(store, orchestrator.New(store, fakeCommits{}, fakeDeployer{}, c, "t", nil), fakeHealth{3, 3})
 
 	ctx := context.Background()
@@ -412,6 +414,22 @@ func TestStatusOfPartlyDownProjects(t *testing.T) {
 	expect("every service stopped on purpose", "stopped", true, "stopped on purpose")
 }
 
+// An unknown state has its reason in the log.
+func TestStatusLogsWhyAStateIsUnknown(t *testing.T) {
+	d, c, _, _ := newDaemon(t)
+	var logged strings.Builder
+	d.log = slog.New(slog.NewTextHandler(&logged, nil))
+	c.err = errors.New("Docker: permission denied")
+
+	s, err := d.Status(context.Background())
+	if err != nil || s.Projects[0].State != "unknown" {
+		t.Fatalf("Status = %+v, %v", s, err)
+	}
+	if out := logged.String(); !strings.Contains(out, "project=personalWebsite") || !strings.Contains(out, "Docker: permission denied") {
+		t.Errorf("logged %q", out)
+	}
+}
+
 func TestRemove(t *testing.T) {
 	d, _, cmp, store := newDaemon(t)
 	ctx := context.Background()
@@ -454,7 +472,7 @@ func TestErrorsExplainTheFix(t *testing.T) {
 
 // Before Ready, everything but status says Lighthouse is starting.
 func TestBeforeReady(t *testing.T) {
-	d := New(config.Config{}, "test", &fakeContainers{}, &fakeCompose{})
+	d := New(config.Config{}, "test", &fakeContainers{}, &fakeCompose{}, slog.Default())
 	d.SetPhase(PhaseDatabase)
 	ctx := context.Background()
 

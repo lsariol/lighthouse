@@ -7,12 +7,12 @@ RUN go mod download
 COPY . .
 
 # Built before every deploy of Lighthouse: a failure stops it. Database tests skip here, with no Postgres.
-# The cache mount keeps Go's compiled packages between builds, so only what changed is compiled.
 FROM source AS test
 RUN unformatted="$(gofmt -l .)" && [ -z "$unformatted" ] || { echo "These files need gofmt:"; echo "$unformatted"; exit 1; }
 RUN --mount=type=cache,target=/root/.cache/go-build go vet ./...
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=1 go test -race -short -count=1 ./...
 
+# The cache mount keeps Go's compiled packages between builds, so only what changed is compiled.
 FROM source AS builder
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -o lighthouse ./cmd/lighthouse
 
