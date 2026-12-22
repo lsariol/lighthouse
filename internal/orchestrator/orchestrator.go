@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lsariol/lighthouse/internal/compose"
 	"github.com/lsariol/lighthouse/internal/deploy"
 	"github.com/lsariol/lighthouse/internal/docker"
 	"github.com/lsariol/lighthouse/internal/github"
@@ -29,6 +30,7 @@ type Deployer interface {
 	HandOffs() ([]deploy.HandOff, error)
 	HandOffInProgress(project string) bool
 	Forget(h deploy.HandOff) error
+	Services(ctx context.Context, p projects.Project) ([]compose.Service, error)
 }
 
 // ErrHandedOff means Lighthouse handed its own update to the helper.
@@ -51,10 +53,11 @@ type GitHub interface {
 	Releases(ctx context.Context, repo github.Repo, token string) ([]github.Release, error)
 }
 
-// Containers tells the reconcile loop what's running, as *docker.Client does.
+// Containers tells what's running and starts what stopped, as *docker.Client does.
 type Containers interface {
 	ProjectContainers(ctx context.Context, project string) ([]docker.Container, error)
 	Inspect(ctx context.Context, id string) (docker.Detail, error)
+	Start(ctx context.Context, id string) error
 }
 
 // ErrScanRunning is returned by Scan when another scan is in progress.
@@ -106,7 +109,7 @@ type watch struct {
 
 	backoff     time.Duration
 	nextAttempt time.Time
-	downSince   time.Time
+	recovery    recovery
 }
 
 // New returns an Orchestrator that checks with Lighthouse's GitHub token; a nil log means slog.Default().
@@ -832,6 +835,12 @@ func (o *Orchestrator) deploy(ctx context.Context, p projects.Project, t target,
 	// A check that waited behind a deploy by hand may have nothing left to do.
 	if trigger == projects.TriggerCheck && (p.Stopped || p.DeployedSHA == t.sha && p.DeployedVersion == t.version) {
 		o.log.Info("not deploying: already running, or stopped while waiting", "project", p.Name, "what", t.String())
+		return nil
+	}
+
+	// So may a recovery: the deploy it waited behind may have brought the project back, or replaced its version.
+	if trigger == projects.TriggerReconcile && (p.Stopped || p.DeployedSHA != t.sha || !o.stillDown(ctx, p)) {
+		o.reconcileLog.Info("not deploying: running again, or changed while waiting", "project", p.Name, "what", t.String())
 		return nil
 	}
 

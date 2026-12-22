@@ -141,15 +141,20 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 	if err != nil {
 		return s, err
 	}
+	store, _, _ := d.parts()
 	for i := range list {
 		if list[i].Kind == projects.KindPublish {
 			list[i].State = "publish-only"
 			continue
 		}
-		d.addServices(ctx, &list[i])
+		list[i].State = "unknown"
+		if p, err := store.Get(ctx, list[i].Name); err == nil {
+			if services, err := o.Services(ctx, p); err == nil {
+				addServices(&list[i], services)
+			}
+		}
 	}
 	s.Projects = list
-	store, _, _ := d.parts()
 	all, err := store.Releases(ctx, "")
 	if err != nil {
 		return s, err
@@ -163,26 +168,30 @@ func (d *Daemon) Status(ctx context.Context) (control.Status, error) {
 }
 
 // addServices fills in a project's services and sums up its state.
-func (d *Daemon) addServices(ctx context.Context, p *control.Project) {
-	cs, err := d.containers.ProjectContainers(ctx, p.ComposeProject)
-	if err != nil {
-		p.State = "unknown"
-		return
-	}
-	up, down := 0, 0
-	for _, c := range cs {
-		p.Services = append(p.Services, control.ServiceStatus{Name: c.Service, Container: c.Name, State: c.State, Health: c.Health})
+func addServices(p *control.Project, services []orchestrator.Service) {
+	up, down, stopped, containers := 0, 0, 0, 0
+	for _, s := range services {
+		status := control.ServiceStatus{Name: s.Name, Container: s.Container, State: s.State, Health: s.Health}
+		if s.ContainerID != "" {
+			containers++
+		}
 		switch {
-		case c.State == "running" && c.Health != "unhealthy":
+		case s.Stopped:
+			stopped++
+			status.State = "stopped on purpose"
+		case s.State == "running" && s.Health != "unhealthy":
 			up++
-		case c.State == "exited" && c.ExitCode == 0:
+		case s.State == "exited" && s.ExitCode == 0 && !s.Down:
 		default:
 			down++
 		}
+		p.Services = append(p.Services, status)
 	}
 	switch {
-	case len(cs) == 0:
+	case containers == 0:
 		p.State = "missing"
+	case down == 0 && up == 0 && stopped > 0:
+		p.State, p.Stopped = "stopped", true
 	case down == 0:
 		p.State = "running"
 	case up == 0:
@@ -644,21 +653,25 @@ func (d *Daemon) Restart(ctx context.Context, target string) error {
 	return d.stopped(ctx, target, false, d.containerAction(ctx, target, "restart", d.containers.Restart))
 }
 
-// stopped records whether a whole project was stopped on purpose, once the action worked.
+// stopped records whether a project or one of its services was stopped on purpose, once the action worked.
 func (d *Daemon) stopped(ctx context.Context, target string, stopped bool, err error) error {
-	if err != nil || strings.Contains(target, ":") {
-		return err
-	}
-	p, err := d.find(ctx, target)
 	if err != nil {
 		return err
 	}
-	if p.Stopped == stopped {
-		return nil
+	name, service, hasService := strings.Cut(target, ":")
+	p, err := d.find(ctx, name)
+	if err != nil {
+		return err
 	}
 	store, _, err := d.parts()
 	if err != nil {
 		return err
+	}
+	if hasService {
+		return store.SetServiceStopped(ctx, p.Name, service, stopped)
+	}
+	if p.Stopped == stopped && len(p.StoppedServices) == 0 {
+		return nil
 	}
 	return store.SetStopped(ctx, p.Name, stopped)
 }

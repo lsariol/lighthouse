@@ -335,7 +335,7 @@ func commandTable(embedded bool) []command {
 			summary:  "Stop a project's containers",
 			usages: []usage{
 				{"stop <name>", "Stop every container of a project. It stays down on purpose: new commits aren't deployed and Lighthouse doesn't bring it back, until it's started or deployed again. Asks first."},
-				{"stop <name>:<service>", "Stop one service's container. Asks first."},
+				{"stop <name>:<service>", "Stop one service's container. It stays down on purpose until it's started, or the project is deployed again: a deploy starts every service. Asks first."},
 				{"stop all", "Stop every project's containers. Asks first."},
 			},
 			flags: []flag{yes},

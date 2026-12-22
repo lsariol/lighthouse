@@ -28,6 +28,8 @@ type Service struct {
 	Build      bool
 	Context    string
 	Dockerfile string
+
+	LongRunning bool // it has a restart policy, so it isn't a one-off job
 }
 
 // ImageName is the service's image: its `image:`, or <project>-<service> if it's only built.
@@ -109,7 +111,13 @@ func (r Runner) Inspect(ctx context.Context, dir string) (Project, error) {
 	var raw struct {
 		Name     string `json:"name"`
 		Services map[string]struct {
-			Image string `json:"image"`
+			Image   string `json:"image"`
+			Restart string `json:"restart"`
+			Deploy  *struct {
+				RestartPolicy *struct {
+					Condition string `json:"condition"`
+				} `json:"restart_policy"`
+			} `json:"deploy"`
 			Build *struct {
 				Context          string `json:"context"`
 				Dockerfile       string `json:"dockerfile"`
@@ -123,7 +131,10 @@ func (r Runner) Inspect(ctx context.Context, dir string) (Project, error) {
 
 	p := Project{Name: raw.Name, Config: out}
 	for name, s := range raw.Services {
-		svc := Service{Name: name, Image: s.Image}
+		svc := Service{Name: name, Image: s.Image, LongRunning: s.Restart != "" && s.Restart != "no"}
+		if s.Deploy != nil && s.Deploy.RestartPolicy != nil {
+			svc.LongRunning = s.Deploy.RestartPolicy.Condition != "none"
+		}
 		if b := s.Build; b != nil {
 			svc.Build = true
 			svc.Context = b.Context

@@ -91,6 +91,32 @@ func TestInspect(t *testing.T) {
 	}
 }
 
+func TestLongRunning(t *testing.T) {
+	needCompose(t)
+	dir := t.TempDir()
+	writeCompose(t, dir, `
+services:
+  job: {image: alpine}
+  never: {image: alpine, restart: "no"}
+  none: {image: alpine, deploy: {restart_policy: {condition: none}}}
+  service: {image: alpine, restart: unless-stopped}
+  swarm: {image: alpine, deploy: {restart_policy: {condition: any}}}
+`)
+	p, err := Runner{}.Inspect(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range p.Services {
+		if s.LongRunning {
+			names = append(names, s.Name)
+		}
+	}
+	if !slices.Equal(names, []string{"service", "swarm"}) {
+		t.Errorf("long-running services = %v, want service and swarm", names)
+	}
+}
+
 func TestVariables(t *testing.T) {
 	needCompose(t)
 	dir := t.TempDir()

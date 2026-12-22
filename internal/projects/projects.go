@@ -38,7 +38,8 @@ type Project struct {
 
 	HeldSHA string
 
-	Stopped bool
+	Stopped         bool
+	StoppedServices []string // stopped on purpose, while the rest of the project runs
 
 	ReleasesTracked bool // its existing version tags were recorded (the baseline)
 
@@ -78,6 +79,11 @@ type Deployment struct {
 	FinishedAt  time.Time
 	Error       string
 	Steps       []Step
+}
+
+// Swapped reports whether d ended with every service started, the new version's or the previous one's.
+func (d Deployment) Swapped() bool {
+	return d.Status == StatusSucceeded || d.Status == StatusRolledBack
 }
 
 // Step is one step of a deployment.
@@ -226,8 +232,11 @@ type Store interface {
 	// SetHeld records the commit checks mustn't deploy again ("" for none).
 	SetHeld(ctx context.Context, name string, sha string) error
 
-	// SetStopped records whether the project was stopped on purpose.
+	// SetStopped records whether the project was stopped on purpose, which settles all its services.
 	SetStopped(ctx context.Context, name string, stopped bool) error
+
+	// SetServiceStopped records whether one service was stopped on purpose; a deploy that swapped forgets it.
+	SetServiceStopped(ctx context.Context, name string, service string, stopped bool) error
 
 	// RecordCheck notes that the project was checked, with checkErr as its last error.
 	RecordCheck(ctx context.Context, name string, checkErr error) error

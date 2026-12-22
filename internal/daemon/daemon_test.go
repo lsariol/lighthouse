@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lsariol/lighthouse/internal/compose"
 	"github.com/lsariol/lighthouse/internal/config"
 	"github.com/lsariol/lighthouse/internal/control"
 	"github.com/lsariol/lighthouse/internal/deploy"
@@ -22,7 +23,15 @@ import (
 // fakeContainers holds containers per compose project and records actions.
 type fakeContainers struct {
 	byProject map[string][]docker.Container
+	jobs      map[string]bool // IDs of containers without a restart policy
 	actions   []string
+}
+
+func (f *fakeContainers) Inspect(ctx context.Context, id string) (docker.Detail, error) {
+	if f.jobs[id] {
+		return docker.Detail{RestartPolicy: "no"}, nil
+	}
+	return docker.Detail{RestartPolicy: "unless-stopped"}, nil
 }
 
 func (f *fakeContainers) ProjectContainers(ctx context.Context, project string) ([]docker.Container, error) {
@@ -69,6 +78,9 @@ func (fakeDeployer) Check(ctx context.Context, req deploy.Request) deploy.Result
 func (fakeDeployer) HandOffs() ([]deploy.HandOff, error) { return nil, nil }
 func (fakeDeployer) HandOffInProgress(string) bool       { return false }
 func (fakeDeployer) Forget(deploy.HandOff) error         { return nil }
+func (fakeDeployer) Services(context.Context, projects.Project) ([]compose.Service, error) {
+	return []compose.Service{{Name: "bot", LongRunning: true}, {Name: "migrate"}, {Name: "web", LongRunning: true}, {Name: "www", LongRunning: true}}, nil
+}
 
 type fakeCommits struct{}
 
@@ -123,7 +135,7 @@ func newDaemon(t *testing.T) (*Daemon, *fakeContainers, *fakeCompose, *projectst
 	}}
 	cmp := &fakeCompose{}
 	d := New(config.Config{Env: "dev", StagingPath: t.TempDir()}, "test", c, cmp)
-	d.Ready(store, orchestrator.New(store, fakeCommits{}, fakeDeployer{}, nil, "t", nil), fakeHealth{3, 3})
+	d.Ready(store, orchestrator.New(store, fakeCommits{}, fakeDeployer{}, c, "t", nil), fakeHealth{3, 3})
 
 	ctx := context.Background()
 	if _, err := d.Add(ctx, "personalWebsite", "https://github.com/lsariol/landing", false); err != nil {
@@ -339,6 +351,7 @@ func TestStatusSummarizesServices(t *testing.T) {
 		t.Errorf("services = %+v", svc)
 	}
 
+	c.jobs = map[string]bool{"id-mig": true}
 	c.byProject["website"] = append(c.byProject["website"], docker.Container{ID: "id-mig", Service: "migrate", State: "exited", ExitCode: 0})
 	if got := state(); got != "running" {
 		t.Errorf("with a finished job: %q", got)
@@ -360,6 +373,43 @@ func TestStatusSummarizesServices(t *testing.T) {
 	if got := state(); got != "missing" {
 		t.Errorf("none: %q", got)
 	}
+}
+
+// A service that's gone, or that exited cleanly, isn't mistaken for one that's fine.
+func TestStatusOfPartlyDownProjects(t *testing.T) {
+	d, c, _, store := newDaemon(t)
+	ctx := context.Background()
+	all := c.byProject["website"]
+	expect := func(when string, state string, stopped bool, bot string) {
+		t.Helper()
+		s, err := d.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := s.Projects[0]
+		if p.State != state || p.Stopped != stopped || len(p.Services) == 0 || p.Services[0].Name != "bot" || p.Services[0].State != bot {
+			t.Errorf("%s: state %q, stopped %v, services %+v", when, p.State, p.Stopped, p.Services)
+		}
+	}
+
+	c.byProject["website"] = all[1:]
+	expect("bot's container removed", "degraded", false, "missing")
+
+	c.byProject["website"] = append([]docker.Container{{ID: "id-bot", Name: "bot", Service: "bot", State: "exited"}}, all[1:]...)
+	expect("bot exited with 0", "degraded", false, "exited")
+
+	if err := d.Stop(ctx, "personalWebsite:bot"); err != nil {
+		t.Fatal(err)
+	}
+	expect("bot stopped on purpose", "running", false, "stopped on purpose")
+	d.Start(ctx, "personalWebsite:bot")
+	expect("start undoes it", "degraded", false, "exited")
+
+	c.byProject["website"] = c.byProject["website"][:1]
+	for _, service := range []string{"bot", "web", "www"} {
+		store.SetServiceStopped(ctx, "personalWebsite", service, true)
+	}
+	expect("every service stopped on purpose", "stopped", true, "stopped on purpose")
 }
 
 func TestRemove(t *testing.T) {
