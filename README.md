@@ -88,8 +88,9 @@ bootstrap open lighthouse
 ```bash
 git clone https://github.com/lsariol/lighthouse.git
 cd lighthouse
-git checkout v1.6.0      # the newest release
-LIGHTHOUSE_DEPLOY_VERSION=v1.6.0 docker compose up -d --build lighthouse
+version=$(git describe --tags --abbrev=0)   # the newest release
+git checkout "$version"
+LIGHTHOUSE_DEPLOY_VERSION="$version" docker compose up -d --build lighthouse
 docker logs -f lighthouse
 ```
 
